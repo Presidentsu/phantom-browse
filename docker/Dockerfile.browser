@@ -1,0 +1,30 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV DISPLAY=:99
+
+# Install system packages (Debian has real chromium, not snap)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    xvfb \
+    x11vnc \
+    fluxbox \
+    chromium \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    dbus-x11 \
+    procps \
+    socat \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user for chromium
+RUN useradd -m -s /bin/bash sandbox
+RUN mkdir -p /tmp/downloads && chown sandbox:sandbox /tmp/downloads
+
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+EXPOSE 5900 9223
+
+USER sandbox
+CMD ["/entrypoint.sh"]

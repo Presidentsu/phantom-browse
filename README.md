@@ -131,14 +131,66 @@ All endpoints require `X-API-Key` header (except `/api/health`).
 
 See [API_REFERENCE.md](API_REFERENCE.md) for full details.
 
-## Security Notes
+## Security Notice for Practitioners
 
-- The sandbox runs as a non-root user inside the container
-- Containers are resource-limited (CPU, memory) and auto-destroyed on timeout
-- Network requests, downloads, and POST bodies are captured for analysis only — no data leaves the sandbox
-- VirusTotal and Claude API calls are optional and rate-limited
-- The API requires authentication via `X-API-Key` header
-- URL validation restricts sandbox navigation to `http://https:` schemes only
+This tool detonates live malicious URLs. The sandbox provides strong isolation, but you should understand the residual risks and harden your deployment accordingly.
+
+### Known Risks and Mitigations
+
+| Risk | Why It Matters | How to Address |
+|---|---|---|
+| **Chromium runs with `--no-sandbox`** | Chrome's internal seccomp sandbox is disabled (required inside Docker). A browser RCE exploit gives the attacker immediate code execution as the `sandbox` user inside the container — no second barrier. | Accept this as a trade-off of containerized browsing. The Docker container boundary becomes your primary isolation layer. Keep the Docker engine and host kernel updated to patch container escape CVEs. |
+| **Container shares the host kernel** | Kernel exploits (e.g., CVE-2024-21626, CVE-2022-0185) can allow container escape. An attacker who chains a browser RCE with a kernel vuln owns the host. | Run on a **dedicated VM/instance** — not alongside production services. Enable Docker **user namespace remapping** (`userns-remap` in `/etc/docker/daemon.json`) so container root maps to an unprivileged host UID. Keep the host kernel patched. |
+| **Containers have unrestricted network access** | Even without escaping, code execution inside the container allows LAN scanning, access to cloud metadata endpoints (169.254.169.254), and pivoting to internal services. | Add iptables rules to block container-to-host and container-to-LAN traffic while allowing outbound internet. See the hardening guide below. |
+| **Default Docker capabilities are broad** | Containers retain capabilities like `NET_RAW`, `SYS_CHROOT`, etc. by default, which expand the attack surface for privilege escalation. | Drop all capabilities and prevent privilege escalation. See the hardening guide below. |
+| **VNC and Socket.IO lack per-connection auth** | The API uses `X-API-Key` for HTTP endpoints, but WebSocket connections (VNC proxy, Socket.IO) only validate session existence, not the API key. Anyone with a valid session ID can connect. | Deploy behind a reverse proxy (Nginx, Cloudflare Tunnel) that enforces authentication at the transport layer. Do not expose ports 3001, 5900, or 9223 directly to the internet. |
+| **API key stored in browser localStorage** | Vulnerable to XSS. If an attacker injects script into the client, they can steal the API key. | Use a strong, unique API key. Deploy the client on a trusted origin. Consider a reverse proxy with session cookies for production use. |
+
+### Recommended Host Hardening
+
+**1. Network isolation** — Block containers from reaching your LAN and cloud metadata:
+
+```bash
+# Adjust 172.17.0.0/16 to match your Docker bridge subnet
+iptables -I DOCKER-USER -s 172.17.0.0/16 -d 10.0.0.0/8 -j DROP
+iptables -I DOCKER-USER -s 172.17.0.0/16 -d 172.16.0.0/12 -j DROP
+iptables -I DOCKER-USER -s 172.17.0.0/16 -d 192.168.0.0/16 -j DROP
+iptables -I DOCKER-USER -s 172.17.0.0/16 -d 169.254.169.254/32 -j DROP
+```
+
+**2. Drop capabilities and prevent privilege escalation** — In `sandboxManager.ts`, add to your container `HostConfig`:
+
+```typescript
+HostConfig: {
+  CapDrop: ['ALL'],
+  SecurityOpt: ['no-new-privileges'],
+  // ... existing CPU/memory limits
+}
+```
+
+**3. User namespace remapping** — Map container UIDs to unprivileged host UIDs:
+
+```json
+// /etc/docker/daemon.json
+{
+  "userns-remap": "default"
+}
+```
+
+**4. Read-only root filesystem with tmpfs** — Prevent persistent writes inside the container:
+
+```typescript
+HostConfig: {
+  ReadonlyRootfs: true,
+  Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=512m' },
+}
+```
+
+The `noexec` flag on tmpfs prevents execution of downloaded binaries inside the container.
+
+**5. Dedicated host** — Run Phantom Browse on an isolated VM or instance, not on a machine that hosts other services or sensitive data.
+
+**6. Keep everything updated** — Container escape CVEs affect the Docker engine, runc, and the host kernel. Patch promptly.
 
 ## Tech Stack
 

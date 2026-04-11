@@ -52,7 +52,7 @@ Each sandbox container runs:
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/phantom-browse.git
+git clone https://github.com/presidentsu/phantom-browse.git
 cd phantom-browse
 cp .env.example .env
 # Edit .env — set API_KEY to a strong secret
